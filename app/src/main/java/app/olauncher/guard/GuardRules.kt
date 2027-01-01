@@ -41,6 +41,31 @@ object GuardRules {
     private fun hasSearchWord(text: String): Boolean =
         text.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).any { it in searchWords }
 
+    /** Sites cujo feed pode ser bloqueado inteiro no navegador. */
+    val FEEDS = linkedMapOf(
+        "Reddit" to listOf("reddit.com"),
+        "X (Twitter)" to listOf("x.com", "twitter.com"),
+        "TikTok" to listOf("tiktok.com"),
+        "Instagram" to listOf("instagram.com"),
+        "Facebook" to listOf("facebook.com"),
+    )
+
+    private fun letters(text: String): String =
+        " " + text.lowercase().replace("%20", " ").split(Regex("[^\\p{L}\\p{N}]+")).joinToString(" ") + " "
+
+    /** Palavra ou expressão inteira escolhida pela pessoa. */
+    fun hasOwnWord(text: String, words: Set<String>): Boolean {
+        if (words.isEmpty()) return false
+        val all = letters(text)
+        return words.any { letters(it).isNotBlank() && letters(it) in all }
+    }
+
+    /** [text] é um endereço de um domínio da lista (sem olhar palavras de busca). */
+    fun isBlockedHost(text: String, domains: Set<String>, extra: Set<String>): Boolean {
+        val host = host(text) ?: return false
+        return domainListed(host, domains) || domainListed(host, extra)
+    }
+
     /** [text] é o que a barra de endereço mostra: um endereço ou os termos de uma busca. */
     fun isBlocked(text: String, domains: Set<String>, extra: Set<String>): Boolean {
         val host = host(text)

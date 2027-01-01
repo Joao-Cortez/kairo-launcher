@@ -15,7 +15,11 @@ import android.widget.TextView
 import android.widget.Toast
 
 /** Acompanha o tempo em vídeos curtos e sai deles conforme o modo escolhido. */
-class ReelsWatcher(private val service: AccessibilityService, private val store: GuardStore) {
+class ReelsWatcher(
+    private val service: AccessibilityService,
+    private val store: GuardStore,
+    private val onBlocked: (String) -> Unit,
+) {
 
     private val handler = Handler(Looper.getMainLooper())
     private var pkg = ""
@@ -75,11 +79,13 @@ class ReelsWatcher(private val service: AccessibilityService, private val store:
         if (block) {
             stop()
             store.addCount("videos", now)
-            Toast.makeText(service, "Vídeos curtos bloqueados", Toast.LENGTH_SHORT).show()
             service.performGlobalAction(
                 if (Reels.needsHome(pkg)) AccessibilityService.GLOBAL_ACTION_HOME
                 else AccessibilityService.GLOBAL_ACTION_BACK
             )
+            // Dá tempo de a tela mudar antes do aviso.
+            val left = pkg
+            handler.postDelayed({ onBlocked(service.rootInActiveWindow?.packageName?.toString() ?: left) }, 600)
             // Voltar pode deixar o vídeo em miniatura.
             handler.postDelayed({ closeFloating() }, 900)
             // Espera a tela mudar antes de olhar de novo.

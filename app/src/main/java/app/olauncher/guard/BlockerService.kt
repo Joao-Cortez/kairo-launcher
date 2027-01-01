@@ -23,15 +23,23 @@ class BlockerService : AccessibilityService() {
     private lateinit var store: GuardStore
     private var lastBlock = 0L
     private var reels: ReelsWatcher? = null
+    private var screen: GuardScreen? = null
     private var filtering = false
+    private var panic = false
+
+    // Pausa antes de abrir: app da frente e quando cada app liberado foi deixado.
+    private var front = ""
+    private val allowed = HashMap<String, Long>()
 
     // Relógio: entra e sai do horário. Instalação: suspende navegador novo na hora.
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             val now = Guard.filtering(store)
             val dnsOff = now && Settings.Global.getString(contentResolver, "private_dns_mode") != "hostname"
-            if (intent.action == Intent.ACTION_PACKAGE_ADDED || now != filtering || dnsOff) {
+            val inPanic = Guard.panicking(store)
+            if (intent.action == Intent.ACTION_PACKAGE_ADDED || now != filtering || inPanic != panic || dnsOff) {
                 filtering = now
+                panic = inPanic
                 Guard.enforce(applicationContext)
             }
         }
@@ -47,7 +55,10 @@ class BlockerService : AccessibilityService() {
         // Pode conectar de novo sem ter desconectado: não duplica cronômetro nem receptor.
         reels?.stop()
         runCatching { unregisterReceiver(receiver) }
-        reels = ReelsWatcher(this, store)
+        screen?.hide()
+        screen = GuardScreen(this)
+        reels = ReelsWatcher(this, store) { pkg -> showBlocked(pkg, "Vídeos curtos bloqueados") }
+        panic = Guard.panicking(store)
         filtering = Guard.filtering(store)
         registerReceiver(receiver, IntentFilter(Intent.ACTION_TIME_TICK))
         registerReceiver(receiver, IntentFilter(Intent.ACTION_PACKAGE_ADDED).apply { addDataScheme("package") })
@@ -56,20 +67,92 @@ class BlockerService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         val pkg = event.packageName?.toString() ?: return
-        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && pkg in store.trusted) {
+        val windowChanged = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        if (windowChanged && pkg in store.trusted) {
+            screen?.hide()
             Guard.pause(this)
             return
         }
+        if (windowChanged) onFront(event, pkg)
         reels?.onEvent(event, pkg)
-        if (pkg !in Guard.WATCHED_BROWSERS || !Guard.filtering(store)) return
+        if (!Guard.filtering(store)) return
+        val browser = pkg in Guard.WATCHED_BROWSERS
+        if (!browser && pkg !in IN_APP) return
         try {
             val root = rootInActiveWindow ?: return
             if (root.packageName?.toString() != pkg) return
-            val text = addressText(root) ?: return
-            if (GuardRules.isBlocked(text, domains, store.extraDomains)) block(pkg)
+            val extra = store.extraDomains + store.feeds.flatMap { GuardRules.FEEDS[it].orEmpty() }
+            if (browser) {
+                val text = addressText(root) ?: return
+                if (GuardRules.isBlocked(text, domains, extra) || GuardRules.hasOwnWord(text, store.ownWords)) block(pkg)
+            } else if (pageInside(root, extra)) {
+                leave(pkg)
+            }
         } catch (e: Exception) {
             Log.w(TAG, "leitura", e)
         }
+    }
+
+    /** Acompanha qual app está na frente, para a pausa e para fechar o aviso. */
+    private fun onFront(event: AccessibilityEvent, pkg: String) {
+        if (pkg == front || pkg == "com.android.systemui") return
+        // A própria tela de aviso também gera evento com o nosso pacote.
+        if (pkg == packageName && event.className?.contains("Activity") != true) return
+        // Avisos rápidos e teclado não trocam o app da frente.
+        if (rootInActiveWindow?.packageName?.toString() != pkg) return
+        val keyboard = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+        if (keyboard?.startsWith("$pkg/") == true) return
+        val now = SystemClock.elapsedRealtime()
+        if (front in allowed) allowed[front] = now
+        front = pkg
+        if (screen?.owner != null && screen?.owner != pkg) screen?.hide()
+        if (pkg !in store.pauseApps) return
+        val left = allowed[pkg]
+        if (left != null && now - left < AGAIN_MS) return
+        allowed.remove(pkg)
+        val day = System.currentTimeMillis()
+        store.addCount("open.$pkg", day)
+        val times = store.count("open.$pkg", ReelsRules.day(day))
+        screen?.show(
+            pkg, "Quer mesmo abrir?",
+            listOf("Hoje você tentou abrir $times vez(es).", store.blockedText()).filter { it.isNotBlank() }
+                .joinToString("\n\n"),
+            "Não abrir", close = { performGlobalAction(GLOBAL_ACTION_HOME) },
+            wait = PAUSE_SECONDS, proceed = { allowed[pkg] = SystemClock.elapsedRealtime() },
+        )
+    }
+
+    /** Página de site bloqueado aberta dentro de outro app: só olha o cabeçalho, no alto da tela. */
+    private fun pageInside(root: AccessibilityNodeInfo, extra: Set<String>): Boolean {
+        val limit = resources.displayMetrics.heightPixels / 8
+        val bounds = android.graphics.Rect()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var visited = 0
+        while (queue.isNotEmpty() && visited++ < 150) {
+            val node = queue.removeFirst()
+            if (node.className == "android.webkit.WebView" || node.isEditable) continue
+            node.getBoundsInScreen(bounds)
+            val text = node.text?.toString()
+            if (text != null && bounds.top < limit && node.isVisibleToUser &&
+                GuardRules.isBlockedHost(text, domains, extra)
+            ) return true
+            for (i in 0 until node.childCount) node.getChild(i)?.let(queue::add)
+        }
+        return false
+    }
+
+    private fun showBlocked(pkg: String, title: String) {
+        screen?.show(pkg, title, store.blockedText(), "Ok")
+    }
+
+    private fun leave(pkg: String) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastBlock < 1500) return
+        lastBlock = now
+        store.addCount("sites", System.currentTimeMillis())
+        performGlobalAction(GLOBAL_ACTION_BACK)
+        showBlocked(pkg, getString(R.string.guard_blocked))
     }
 
     /** Texto da barra de endereço, ou null se ela não aparece ou está sendo editada. */
@@ -109,10 +192,10 @@ class BlockerService : AccessibilityService() {
         if (since < 1500) return
         lastBlock = now
         if (since >= 6000) store.addCount("sites", System.currentTimeMillis())
-        Toast.makeText(this, R.string.guard_blocked, Toast.LENGTH_SHORT).show()
         // Se a página segura não resolveu da primeira vez, volta para a tela inicial.
         if (since < 6000) {
             performGlobalAction(GLOBAL_ACTION_HOME)
+            Toast.makeText(this, R.string.guard_blocked, Toast.LENGTH_SHORT).show()
             return
         }
         try {
@@ -121,6 +204,7 @@ class BlockerService : AccessibilityService() {
                     .setPackage(pkg)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
+            showBlocked(pkg, getString(R.string.guard_blocked))
         } catch (_: Exception) {
             performGlobalAction(GLOBAL_ACTION_HOME)
         }
@@ -129,6 +213,7 @@ class BlockerService : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onUnbind(intent: Intent?): Boolean {
+        screen?.hide()
         reels?.stop()
         runCatching { unregisterReceiver(receiver) }
         // Desligado nos ajustes: religa, ou suspende os navegadores se não conseguir.
@@ -138,6 +223,15 @@ class BlockerService : AccessibilityService() {
 
     private companion object {
         const val TAG = "Guard"
+        const val PAUSE_SECONDS = 15
+        const val AGAIN_MS = 60_000L
+
+        /** Apps que abrem páginas por dentro. */
+        val IN_APP = setOf(
+            "org.telegram.messenger", "org.thunderdog.challegram", "com.reddit.frontpage",
+            "com.instagram.android", "com.facebook.katana", "com.facebook.orca", "com.twitter.android",
+            "com.google.android.googlequicksearchbox",
+        )
         const val SAFE_PAGE = "https://www.google.com"
         val ADDRESS_IDS = setOf(
             "mozac_browser_toolbar_url_view", "ADDRESSBAR_URL_BOX", "ADDRESSBAR_URL", "url_bar",

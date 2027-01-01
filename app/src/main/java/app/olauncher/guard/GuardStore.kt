@@ -63,6 +63,33 @@ class GuardStore(context: Context) {
         }
     }
 
+    var ownWords: Set<String>
+        get() = prefs.getStringSet("words", emptySet())!!.toSet()
+        set(v) = prefs.edit(commit = true) { putStringSet("words", v) }
+    var feeds: Set<String>
+        get() = prefs.getStringSet("feeds", emptySet())!!.toSet()
+        set(v) = prefs.edit(commit = true) { putStringSet("feeds", v) }
+    var pauseApps: Set<String>
+        get() = prefs.getStringSet("pauseApps", emptySet())!!.toSet()
+        set(v) = prefs.edit(commit = true) { putStringSet("pauseApps", v) }
+    var motive: String
+        get() = prefs.getString("motive", "").orEmpty()
+        set(v) = prefs.edit(commit = true) { putString("motive", v) }
+    var alternatives: Set<String>
+        get() = prefs.getStringSet("alternatives", emptySet())!!.toSet()
+        set(v) = prefs.edit { putStringSet("alternatives", v) }
+
+    /** Fim do botão de emergência; 0 = desligado. */
+    var panicUntil: Long
+        get() = prefs.getLong("panicUntil", 0)
+        set(v) = prefs.edit(commit = true) { putLong("panicUntil", v) }
+
+    /** Texto das telas de bloqueio: o motivo e uma das alternativas. */
+    fun blockedText(): String = listOfNotNull(
+        motive.takeIf { it.isNotBlank() },
+        alternatives.randomOrNull()?.let { "Que tal: $it?" },
+    ).joinToString("\n\n")
+
     var reelsMode: ReelsMode
         get() = ReelsMode.entries.getOrElse(prefs.getInt("reelsMode", 0)) { ReelsMode.OFF }
         set(v) = prefs.edit(commit = true) { putInt("reelsMode", v.ordinal) }

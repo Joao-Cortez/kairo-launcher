@@ -98,18 +98,20 @@ class GuardFragment : Fragment() {
     @RequiresApi(Build.VERSION_CODES.Q)
     private fun renderInactive() {
         row("Desligado")
+        panicRow()
         row(scheduleText()) { chooseSchedule() }
         row("Apps bloqueados: ${store.blockedApps.size}") { chooseBlockedApps(locked = false) }
         row("Filtro: ${store.dnsHost}") { chooseDns() }
         row("Apps de banco: ${store.trusted.size}") { chooseTrusted(needsCode = false) }
         row("Sites bloqueados por você: ${store.extraDomains.size}") { editDomains(locked = false) }
+        impulseRows(locked = false)
         row("Estatísticas") { showStats() }
         row("Travar depuração USB: ${if (store.lockDebugging) "sim" else "não"}") {
             store.lockDebugging = !store.lockDebugging
             render()
         }
         row("Ligar bloqueio", large = true) { startActivation() }
-        row("Remover o administrador deste app") {
+        if (!Guard.panicking(store)) row("Remover o administrador deste app") {
             confirm("Remover o administrador? Para voltar a usar o bloqueio será preciso o computador.") {
                 Guard.removeOwner(requireContext())
                 render()
@@ -118,9 +120,109 @@ class GuardFragment : Fragment() {
     }
 
     @RequiresApi(Build.VERSION_CODES.Q)
+    private fun panicRow() {
+        if (Guard.panicking(store)) {
+            val left = (store.panicUntil - System.currentTimeMillis()) / 60_000 + 1
+            row("Emergência ligada: faltam $left min", large = true)
+        } else row("Botão de emergência", large = true) {
+            val options = listOf(15, 30, 60)
+            AlertDialog.Builder(requireContext())
+                .setItems(options.map { "Bloquear por $it min" }.toTypedArray()) { _, i ->
+                    confirm(
+                        "Fechar os navegadores e os apps bloqueados por ${options[i]} min? " +
+                            "Não dá para cancelar, nem com o código."
+                    ) {
+                        Guard.startPanic(requireContext(), options[i])
+                        render()
+                    }
+                }
+                .let { dialogs.add(it.show()) }
+        }
+    }
+
+    /** Pausa, palavras, feeds, busca segura, motivo e alternativas. Com [locked] só endurece. */
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun impulseRows(locked: Boolean) {
+        row("Pausa antes de abrir: ${store.pauseApps.size} apps") { choosePauseApps(locked) }
+        row("Palavras bloqueadas por você: ${store.ownWords.size}") {
+            editList("+ Adicionar palavra", "Palavra ou expressão", store.ownWords, locked) { store.ownWords = it }
+        }
+        row("Feeds bloqueados no navegador: ${store.feeds.size}") { chooseFeeds(locked) }
+        val safe = store.dnsHost != "family.cloudflare-dns.com"
+        row("Busca segura e YouTube restrito: ${if (safe) "sim, pelo filtro" else "não neste filtro"}") {
+            message(
+                "Com o bloqueio ligado, os filtros CleanBrowsing e AdGuard forçam a busca segura e o modo " +
+                    "restrito do YouTube em todos os apps. O da Cloudflare não faz isso."
+            )
+        }
+        row("Meu motivo: ${store.motive.ifBlank { "escrever" }}") {
+            input("Por que você ligou o bloqueio?") {
+                store.motive = it.trim()
+                Guard.enforce(requireContext())
+                render()
+            }
+        }
+        row("Fazer no lugar: ${store.alternatives.size} ideias") {
+            editList("+ Adicionar ideia", "Ex.: caminhar 10 minutos", store.alternatives, false) { store.alternatives = it }
+        }
+    }
+
+    private fun editList(add: String, hint: String, items: Set<String>, locked: Boolean, save: (Set<String>) -> Unit) {
+        val current = items.sorted()
+        AlertDialog.Builder(requireContext())
+            .setItems((listOf(add) + current).toTypedArray()) { _, i ->
+                if (i == 0) input(hint) { typed ->
+                    if (typed.isNotBlank()) save(items + typed.trim())
+                    render()
+                } else if (locked) message("Para tirar, desligue o bloqueio primeiro.")
+                else confirm("Tirar \"${current[i - 1]}\" da lista?") {
+                    save(items - current[i - 1])
+                    render()
+                }
+            }
+            .let { dialogs.add(it.show()) }
+    }
+
+    private fun chooseFeeds(locked: Boolean) {
+        val names = GuardRules.FEEDS.keys.toList()
+        val before = store.feeds
+        val checked = BooleanArray(names.size) { names[it] in before }
+        AlertDialog.Builder(requireContext())
+            .setMultiChoiceItems(names.toTypedArray(), checked) { _, i, on -> checked[i] = on }
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                val chosen = names.filterIndexed { i, _ -> checked[i] }.toSet()
+                val refused = locked && !chosen.containsAll(before)
+                store.feeds = if (locked) before + chosen else chosen
+                render()
+                if (refused) message("Para tirar um feed, desligue o bloqueio primeiro.")
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .let { dialogs.add(it.show()) }
+    }
+
+    private fun choosePauseApps(locked: Boolean) {
+        val apps = launchableApps()
+        val before = store.pauseApps
+        val checked = BooleanArray(apps.size) { apps[it].first in before }
+        AlertDialog.Builder(requireContext())
+            .setMultiChoiceItems(apps.map { it.second }.toTypedArray(), checked) { _, i, on -> checked[i] = on }
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                val chosen = apps.indices.filter { checked[it] }.map { apps[it].first }.toSet()
+                val refused = locked && !chosen.containsAll(before)
+                store.pauseApps = if (locked) before + chosen else chosen
+                Guard.enforce(requireContext())
+                render()
+                if (refused) message("Para tirar um app, desligue o bloqueio primeiro.")
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .let { dialogs.add(it.show()) }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
     private fun renderActive() {
         val c = requireContext()
         row(if (Guard.filtering(store)) "Ligado" else "Ligado, fora do horário")
+        panicRow()
         row(scheduleText()) { askCode { chooseSchedule() } }
         if (!Guard.serviceEnabled(c)) row("Vigilância desligada: navegadores suspensos. Toque para religar.") {
             Guard.onLauncherResume(c)
@@ -130,6 +232,7 @@ class GuardFragment : Fragment() {
         row("Filtro: ${store.dnsHost}") { askCode { chooseDns() } }
         row("Apps de banco: ${store.trusted.size}") { chooseTrusted(needsCode = true) }
         row("Sites bloqueados por você: ${store.extraDomains.size}") { editDomains(locked = true) }
+        impulseRows(locked = true)
         row("Estatísticas") { showStats() }
         row("Desligar com o código") {
             askCode {

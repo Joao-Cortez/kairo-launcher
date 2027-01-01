@@ -83,7 +83,24 @@ object Guard {
         )
     }
 
-    private fun wantsService(store: GuardStore) = store.active || store.reelsMode != ReelsMode.OFF
+    fun panicking(store: GuardStore) = store.panicUntil > System.currentTimeMillis()
+
+    private fun wantsService(store: GuardStore) =
+        store.active || store.reelsMode != ReelsMode.OFF || store.pauseApps.isNotEmpty() || panicking(store)
+
+    /** Deixa suspensos exatamente os pacotes de [target]. */
+    private fun suspendOnly(c: Context, target: Set<String>) {
+        suspend(c, GuardStore(c).suspended - target, false)
+        suspend(c, target, true)
+    }
+
+    /** Emergência: navegadores e apps escolhidos fechados até o fim, sem cancelar. */
+    fun startPanic(c: Context, minutes: Int) {
+        if (!isOwner(c)) return
+        val store = GuardStore(c)
+        store.panicUntil = System.currentTimeMillis() + minutes * 60_000L
+        enforce(c)
+    }
 
     /** Liga o DNS do filtro dentro do horário e devolve o automático fora dele. */
     @RequiresApi(Build.VERSION_CODES.Q)
@@ -152,35 +169,49 @@ object Guard {
         val store = GuardStore(c)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
         try {
+            val panic = panicking(store)
             if (!store.active) {
-                // Só o bloqueio de Reels precisa da vigilância; não exige administrador.
-                if (wantsService(store) != serviceEnabled(c)) setService(c, wantsService(store))
+                // Reels e pausa antes de abrir só precisam da vigilância; não exigem administrador.
+                if (wantsService(store) != serviceEnabled(c) && !store.paused) setService(c, wantsService(store))
+                if (!isOwner(c)) return
+                dpm(c).setShortSupportMessage(admin(c), store.motive.ifBlank { null })
+                if (panic) {
+                    dpm(c).addUserRestriction(admin(c), UserManager.DISALLOW_CONFIG_DATE_TIME)
+                    dpm(c).setUninstallBlocked(admin(c), c.packageName, true)
+                    @Suppress("DEPRECATION")
+                    dpm(c).setAutoTimeRequired(admin(c), true)
+                    suspendOnly(c, browsers(c) + WATCHED_BROWSERS + store.blockedApps - c.packageName)
+                } else if (store.panicUntil > 0) {
+                    store.panicUntil = 0
+                    dpm(c).clearUserRestriction(admin(c), UserManager.DISALLOW_CONFIG_DATE_TIME)
+                    dpm(c).setUninstallBlocked(admin(c), c.packageName, false)
+                    @Suppress("DEPRECATION")
+                    dpm(c).setAutoTimeRequired(admin(c), false)
+                    suspendOnly(c, emptySet())
+                }
                 return
             }
             if (!isOwner(c)) return
+            if (!panic) store.panicUntil = 0
             val dpm = dpm(c)
             val admin = admin(c)
             val filtering = filtering(store)
             restrictions(store.lockDebugging).forEach { dpm.addUserRestriction(admin, it) }
+            dpm.setShortSupportMessage(admin, store.motive.ifBlank { null })
             dpm.setUninstallBlocked(admin, c.packageName, true)
             @Suppress("DEPRECATION")
             dpm.setAutoTimeRequired(admin, true)
             applyDns(c, filtering)
-            val apps = store.blockedApps - c.packageName
-            if (filtering) {
-                val others = browsers(c) - WATCHED_BROWSERS
-                // Solta o que saiu das listas desde a última vez.
-                suspend(c, store.suspended - others - apps - WATCHED_BROWSERS, false)
-                suspend(c, others + apps, true)
-            } else suspend(c, store.suspended, false)
-            if (store.paused) {
-                setService(c, false)
-                if (filtering) suspend(c, WATCHED_BROWSERS, true)
-            } else {
-                if (!serviceEnabled(c)) setService(c, true)
-                // Sem a vigilância, os navegadores vigiados ficam suspensos.
-                if (filtering) suspend(c, WATCHED_BROWSERS - apps, !serviceEnabled(c))
+            if (store.paused) setService(c, false) else if (!serviceEnabled(c)) setService(c, true)
+
+            val target = mutableSetOf<String>()
+            if (filtering || panic) {
+                target += browsers(c) - WATCHED_BROWSERS
+                target += store.blockedApps - c.packageName
             }
+            // Sem a vigilância, os navegadores vigiados ficam suspensos.
+            if (panic || (filtering && (store.paused || !serviceEnabled(c)))) target += WATCHED_BROWSERS
+            suspendOnly(c, target)
         } catch (e: Exception) {
             Log.e(TAG, "enforce", e)
         }
@@ -215,7 +246,8 @@ object Guard {
         dpm.setAutoTimeRequired(admin, false)
         dpm.setGlobalPrivateDnsModeOpportunistic(admin)
         suspend(c, store.suspended, false)
-        setService(c, store.reelsMode != ReelsMode.OFF)
+        // Religa o que não depende do Bloqueio Geral (Reels, pausa, emergência).
+        enforce(c)
     }
 
     /** Fecha a janela flutuante de um app: suspender e soltar em seguida encerra a janela. */

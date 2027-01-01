@@ -32,6 +32,15 @@ class GuardRulesTest {
         assertFalse(blocked("sussex.ac.uk"))
     }
 
+    @Test fun ownWords() {
+        val words = setOf("apostas", "jogo do tigre")
+        assertTrue(GuardRules.hasOwnWord("google.com/search?q=apostas+online", words))
+        assertTrue(GuardRules.hasOwnWord("Jogo%20do%20Tigre", words))
+        assertFalse(GuardRules.hasOwnWord("jogo do bicho", words))
+        assertFalse(GuardRules.hasOwnWord("apostasia", words))
+        assertFalse(GuardRules.hasOwnWord("qualquer", emptySet()))
+    }
+
     @Test fun recoveryCode() {
         val code = GuardRules.newCode()
         assertEquals(16, GuardRules.normalizeCode(code).length)
