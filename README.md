@@ -1,47 +1,66 @@
-![Olauncher](https://repository-images.githubusercontent.com/278638069/db0acb80-661b-11eb-803e-926cae5dccb4)
+# Kairo Launcher
 
+Launcher minimalista para Android, em texto simples, com bloqueio de sites adultos, vídeos curtos e apps que distraem. É um fork do [Olauncher](https://github.com/tanujnotes/Olauncher), de [tanujnotes](https://github.com/tanujnotes), feito para uso pessoal.
 
-# Olauncher | Minimal AF Launcher
-AF stands for Ad-Free! :D
+Não é um produto do Olauncher nem tem apoio do autor original.
 
-[<img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png"
-    alt="Get it on Play Store"
-    height="80" align="middle">](https://play.google.com/store/apps/details?id=app.olauncher)
-[<img src="https://fdroid.gitlab.io/artwork/badge/get-it-on.png"
-    alt="Get it on F-Droid"
-    height="80" align="middle">](https://f-droid.org/packages/app.olauncher)
-[<img src="https://gitlab.com/IzzyOnDroid/repo/-/raw/master/assets/IzzyOnDroidButtonGreyBorder_nofont.png"
-    alt="Get it on IzzyOnDroid"
-    height="54" hspace="13" align="middle">](https://apt.izzysoft.de/packages/app.olauncher)
+## O que ele faz
 
-#### Install using [Play Store,](https://play.google.com/store/apps/details?id=app.olauncher) [F-Droid,](https://f-droid.org/packages/app.olauncher) [IzzyOnDroid](https://apt.izzysoft.de/packages/app.olauncher) or the [latest APK.](https://github.com/tanujnotes/Olauncher/releases/)
+**Bloqueio geral**
+- Bloqueia sites adultos pela barra de endereço do navegador e por DNS privado.
+- Apps bloqueados, sites e palavras escolhidos por você.
+- Horários por dia da semana.
+- Botão de emergência (15, 30 ou 60 minutos, sem cancelamento).
+- Para desligar, é preciso um código anotado em papel, ou esperar 48 horas.
+- Pausa antes de abrir um app, feeds bloqueados no navegador e o seu motivo para ter ligado o bloqueio.
 
-To maintain the simplicity of the launcher, a few niche features are available but hidden.
+**Vídeos curtos (Reels)**
+- Bloquear tudo, limite por dia ou liberar por intervalo, com proteção opcional por código.
 
-Please check out the **[About](https://tanujnotes.substack.com/p/olauncher-minimal-af-launcher?utm_source=github)** page in the Olauncher settings for a complete list of features and **FAQs**.
+**Rotina**
+- Horário de dormir, manhã sem celular, tela cinza e lembrete de pausa.
+- Tarefas, frases e hábitos na tela inicial.
+- Resumo da semana, sequência e metas.
+- Exportar e restaurar ajustes.
 
-### Open the app drawer without swiping
+O serviço de acessibilidade lê a barra de endereço e a tela dos apps vigiados para aplicar os bloqueios. Nada disso é gravado ou enviado. O app usa a internet para baixar os papéis de parede e testar o filtro DNS. O arquivo `PRIVACY.md` é o do Olauncher original.
 
-Press the Menu key on the home screen. In a key mapper or automation app, start an activity with action `app.olauncher.action.OPEN_APP_DRAWER` and package `app.olauncher`. For debug builds, use `app.olauncher.debug` as the package and action prefix.
+## Requisitos
 
-##
+- Android 7 ou mais novo para o launcher. O bloqueio precisa do Android 10 ou mais novo.
+- Testado em um Moto G8 Plus.
 
-License: [GNU GPLv3](https://www.gnu.org/licenses/gpl-3.0.en.html)
+## Compilar
 
-Developer: [@tanujnotes](https://x.com/tanujnotes)
+Com JDK e Android SDK instalados:
 
-##
+```sh
+./gradlew assembleRelease
+```
 
-### Other apps from team Olauncher:
+Para o APK sair assinado, crie na raiz um `keystore.properties` com `storeFile`, `storePassword`, `keyAlias` e `keyPassword` apontando para a sua chave. Esse arquivo e a chave não fazem parte do repositório.
 
-- [Pro Launcher](https://play.google.com/store/apps/details?id=app.prolauncher) - Pro version of Olauncher with extra features like widgets, weather, folders, etc.
+## Preparar o celular para o bloqueio
 
-- [Note to Self](https://play.google.com/store/apps/details?id=com.makenotetoself) - Free and [open source](https://github.com/jeerovan/ntsapp) notes app with chat like interface and end-to-end encryption.
+O bloqueio precisa que o app seja o administrador do aparelho (device owner), o que só se faz pelo computador, com `adb`. O Android só aceita isso em um aparelho sem contas cadastradas.
 
-- [Pentastic](https://play.google.com/store/apps/details?id=app.pentastic) - Free and [open source](https://github.com/tanujnotes/Pentastic). A minimal tasks, notes and reminders app.
+```sh
+adb install app/build/outputs/apk/release/<arquivo>.apk
+adb shell dpm set-device-owner app.olauncher.foco/app.olauncher.guard.GuardAdminReceiver
+adb shell pm grant app.olauncher.foco android.permission.WRITE_SECURE_SETTINGS
+```
 
-- [Supernova](https://github.com/tanujnotes/Supernova) - Free and [open source](https://github.com/tanujnotes/Supernova) alternative of Nova Launcher.
+**Atenção:** leia o código antes de usar em um celular principal. Para remover o administrador depois, use a opção dentro do próprio app com o bloqueio desligado. O identificador `app.olauncher.foco` foi mantido porque o administrador do aparelho depende dele e da mesma chave de assinatura.
 
-##
+## Limites conhecidos
 
-Thank you!
+- Um DNS seguro configurado no Firefox antes de ligar o bloqueio não é detectado. Coloque o Firefox em "Apps bloqueados".
+- O fechamento de janelas flutuantes ainda não foi verificado no aparelho.
+
+## Créditos e licença
+
+- [Olauncher](https://github.com/tanujnotes/Olauncher), de tanujnotes: base deste launcher.
+- [StevenBlack/hosts](https://github.com/StevenBlack/hosts) (MIT): lista de domínios bloqueados. Veja `app/LICENSE-MIT-StevenBlack-hosts.txt`.
+- Componente sob Apache 2.0: veja `app/LICENSE-APACHE-dechainer.txt`.
+
+Distribuído sob a [GNU GPL v3](LICENSE), a mesma licença do Olauncher.
