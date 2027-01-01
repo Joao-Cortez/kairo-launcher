@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.provider.Settings
 import android.net.Uri
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
@@ -25,7 +26,11 @@ class BlockerService : AccessibilityService() {
     private var reels: ReelsWatcher? = null
     private var screen: GuardScreen? = null
     private var filtering = false
-    private var panic = false
+    private var locked = false
+
+    // Lembrete de pausa: minutos seguidos com a tela ligada.
+    private var screenMinutes = 0
+    private var screenOffAt = 0L
 
     // Pausa antes de abrir: app da frente e quando cada app liberado foi deixado.
     private var front = ""
@@ -34,12 +39,25 @@ class BlockerService : AccessibilityService() {
     // Relógio: entra e sai do horário. Instalação: suspende navegador novo na hora.
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    screenOffAt = SystemClock.elapsedRealtime()
+                    screen?.hide()
+                    return
+                }
+                Intent.ACTION_SCREEN_ON -> {
+                    // Apagar a tela por mais de 2 minutos conta como pausa.
+                    if (SystemClock.elapsedRealtime() - screenOffAt > 120_000) screenMinutes = 0
+                    return
+                }
+                Intent.ACTION_TIME_TICK -> breakTick()
+            }
             val now = Guard.filtering(store)
             val dnsOff = now && Settings.Global.getString(contentResolver, "private_dns_mode") != "hostname"
-            val inPanic = Guard.panicking(store)
-            if (intent.action == Intent.ACTION_PACKAGE_ADDED || now != filtering || inPanic != panic || dnsOff) {
+            val hard = Guard.panicking(store) || Guard.night(store)
+            if (intent.action == Intent.ACTION_PACKAGE_ADDED || now != filtering || hard != locked || dnsOff) {
                 filtering = now
-                panic = inPanic
+                locked = hard
                 Guard.enforce(applicationContext)
             }
         }
@@ -58,9 +76,12 @@ class BlockerService : AccessibilityService() {
         screen?.hide()
         screen = GuardScreen(this)
         reels = ReelsWatcher(this, store) { pkg -> showBlocked(pkg, "Vídeos curtos bloqueados") }
-        panic = Guard.panicking(store)
+        locked = Guard.panicking(store) || Guard.night(store)
         filtering = Guard.filtering(store)
-        registerReceiver(receiver, IntentFilter(Intent.ACTION_TIME_TICK))
+        registerReceiver(receiver, IntentFilter(Intent.ACTION_TIME_TICK).apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+        })
         registerReceiver(receiver, IntentFilter(Intent.ACTION_PACKAGE_ADDED).apply { addDataScheme("package") })
         Guard.enforce(this)
     }
@@ -119,6 +140,7 @@ class BlockerService : AccessibilityService() {
                 .joinToString("\n\n"),
             "Não abrir", close = { performGlobalAction(GLOBAL_ACTION_HOME) },
             wait = PAUSE_SECONDS, proceed = { allowed[pkg] = SystemClock.elapsedRealtime() },
+            extras = habitActions(),
         )
     }
 
@@ -143,7 +165,24 @@ class BlockerService : AccessibilityService() {
     }
 
     private fun showBlocked(pkg: String, title: String) {
-        screen?.show(pkg, title, store.blockedText(), "Ok")
+        screen?.show(pkg, title, store.blockedText(), "Ok", extras = habitActions())
+    }
+
+    /** "Abrir X" para os apps de hábito escolhidos. */
+    private fun habitActions(): List<Pair<String, () -> Unit>> = store.habits.mapNotNull { pkg ->
+        val open = packageManager.getLaunchIntentForPackage(pkg) ?: return@mapNotNull null
+        val name = packageManager.getApplicationInfo(pkg, 0).loadLabel(packageManager)
+        "Abrir $name" to { startActivity(open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    }
+
+    private fun breakTick() {
+        if (store.breakMin <= 0 || !(getSystemService(POWER_SERVICE) as PowerManager).isInteractive) return
+        if (++screenMinutes < store.breakMin) return
+        screenMinutes = 0
+        screen?.show(
+            front, "Hora de uma pausa", "Você está há ${store.breakMin} minutos seguidos no celular.",
+            "Ok", extras = habitActions(),
+        )
     }
 
     private fun leave(pkg: String) {

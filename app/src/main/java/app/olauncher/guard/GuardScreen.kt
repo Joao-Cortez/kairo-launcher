@@ -35,6 +35,7 @@ class GuardScreen(private val service: AccessibilityService) {
         close: () -> Unit = {},
         wait: Int = 0,
         proceed: (() -> Unit)? = null,
+        extras: List<Pair<String, () -> Unit>> = emptyList(),
     ) {
         hide()
         val density = service.resources.displayMetrics.density
@@ -72,6 +73,7 @@ class GuardScreen(private val service: AccessibilityService) {
         label(title, 28f)
         if (text.isNotBlank()) label(text, 18f, 0xFFB8B8B8.toInt())
         button(closeLabel, close)
+        extras.forEach { (name, action) -> button(name, action) }
         if (proceed != null) {
             val go = button("", proceed)
             fun tick(left: Int) {

@@ -26,6 +26,7 @@ class GuardFragment : Fragment() {
 
     companion object {
         const val ARG_REELS = "reels"
+        const val ARG_ROUTINE = "routine"
     }
 
     private lateinit var store: GuardStore
@@ -74,13 +75,18 @@ class GuardFragment : Fragment() {
         val c = context ?: return
         parent.removeAllViews()
         val reels = arguments?.getBoolean(ARG_REELS) == true
-        row(if (reels) "Reels" else getString(R.string.guard_title), large = true)
+        val routine = arguments?.getBoolean(ARG_ROUTINE) == true
+        row(if (routine) "Rotina" else if (reels) "Reels" else getString(R.string.guard_title), large = true)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             row("Este bloqueio precisa do Android 10 ou mais novo.")
             return
         }
         if (busy) {
             row("Aguarde, testando o filtro…")
+            return
+        }
+        if (routine) {
+            renderRoutine()
             return
         }
         if (reels) {
@@ -111,7 +117,7 @@ class GuardFragment : Fragment() {
             render()
         }
         row("Ligar bloqueio", large = true) { startActivation() }
-        if (!Guard.panicking(store)) row("Remover o administrador deste app") {
+        if (!Guard.panicking(store) && !Guard.night(store)) row("Remover o administrador deste app") {
             confirm("Remover o administrador? Para voltar a usar o bloqueio será preciso o computador.") {
                 Guard.removeOwner(requireContext())
                 render()
@@ -165,6 +171,110 @@ class GuardFragment : Fragment() {
         row("Fazer no lugar: ${store.alternatives.size} ideias") {
             editList("+ Adicionar ideia", "Ex.: caminhar 10 minutos", store.alternatives, false) { store.alternatives = it }
         }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun renderRoutine() {
+        val owner = Guard.isOwner(requireContext())
+        if (owner) {
+            val on = store.nightStart >= 0
+            row(
+                "Horário de dormir: " + if (on) {
+                    "${GuardRules.clock(store.nightStart)} às ${GuardRules.clock(store.nightEnd)}"
+                } else "desligado"
+            ) { changeNight { chooseNight() } }
+            row("Manhã sem celular (1 h depois): ${yes(store.morningFree)}") {
+                changeNight { store.morningFree = !store.morningFree }
+            }
+            row("Tela cinza nesse horário: ${yes(store.nightGray)}") { changeNight { store.nightGray = !store.nightGray } }
+            row("Liberados além de telefone, mensagens e relógio: ${store.nightApps.size}") {
+                changeNight { chooseApps(store.nightApps) { store.nightApps = it } }
+            }
+        } else row("O horário de dormir precisa do administrador (preparo pelo computador).")
+        row("Lembrete de pausa: ${if (store.breakMin > 0) "a cada ${store.breakMin} min" else "não"}") {
+            val options = listOf(0, 20, 30, 45, 60, 90)
+            AlertDialog.Builder(requireContext())
+                .setItems(options.map { if (it == 0) "Não avisar" else "A cada $it min" }.toTypedArray()) { _, i ->
+                    store.breakMin = options[i]
+                    Guard.enforce(requireContext())
+                    render()
+                }
+                .let { dialogs.add(it.show()) }
+        }
+        row("Tarefas na tela inicial: ${store.tasks.size} de 3") { editTasks() }
+        row("Frases do dia: ${store.phrases.size}") {
+            editList("+ Adicionar frase", "Aparece na tela inicial", store.phrases, false) { store.phrases = it }
+        }
+        row("Apps de hábito: ${store.habits.size}") { chooseApps(store.habits) { store.habits = it } }
+        row("Apps bloqueados e fechados à noite já ficam sem notificações.")
+    }
+
+    private fun yes(value: Boolean) = if (value) "sim" else "não"
+
+    /** Durante o horário de dormir só muda com o código; sem Bloqueio Geral, só fora do horário. */
+    private fun changeNight(change: () -> Unit) {
+        val apply = {
+            change()
+            Guard.enforce(requireContext())
+            render()
+        }
+        if (!Guard.night(store)) apply()
+        else if (store.active) askCode(apply)
+        else message("Durante o horário de dormir não dá para mudar.")
+    }
+
+    private fun chooseNight() {
+        AlertDialog.Builder(requireContext())
+            .setItems(arrayOf("Desligado", "Escolher início e fim")) { _, i ->
+                if (i == 0) setNight(-1, -1)
+                else pickTime("Definir início", 22 * 60) { start ->
+                    pickTime("Definir fim", 7 * 60) { end ->
+                        if ((end - start + 1440) % 1440 !in 1..(22 * 60)) message("Escolha um intervalo de até 22 horas.")
+                        else confirm(
+                            "Das ${GuardRules.clock(start)} às ${GuardRules.clock(end)} só ficam telefone, " +
+                                "mensagens, relógio e os liberados. Durante o horário não dá para desligar."
+                        ) { setNight(start, end) }
+                    }
+                }
+            }
+            .let { dialogs.add(it.show()) }
+    }
+
+    private fun setNight(start: Int, end: Int) {
+        store.nightStart = start
+        store.nightEnd = end
+        Guard.enforce(requireContext())
+        render()
+    }
+
+    private fun chooseApps(before: Set<String>, save: (Set<String>) -> Unit) {
+        val apps = launchableApps()
+        val checked = BooleanArray(apps.size) { apps[it].first in before }
+        AlertDialog.Builder(requireContext())
+            .setMultiChoiceItems(apps.map { it.second }.toTypedArray(), checked) { _, i, on -> checked[i] = on }
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                save(apps.indices.filter { checked[it] }.map { apps[it].first }.toSet())
+                Guard.enforce(requireContext())
+                render()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .let { dialogs.add(it.show()) }
+    }
+
+    private fun editTasks() {
+        val current = store.tasks
+        val add = if (current.size < 3) listOf("+ Adicionar tarefa") else emptyList()
+        AlertDialog.Builder(requireContext())
+            .setItems((add + current).toTypedArray()) { _, i ->
+                if (i < add.size) input("Tarefa de hoje") { typed ->
+                    if (typed.isNotBlank()) store.tasks = current + typed.trim()
+                    render()
+                } else {
+                    store.tasks = current - current[i - add.size]
+                    render()
+                }
+            }
+            .let { dialogs.add(it.show()) }
     }
 
     private fun editList(add: String, hint: String, items: Set<String>, locked: Boolean, save: (Set<String>) -> Unit) {

@@ -8,6 +8,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.provider.AlarmClock
+import android.provider.Telephony
+import android.telecom.TelecomManager
 import android.os.Build
 import android.os.UserManager
 import android.provider.Settings
@@ -85,8 +88,50 @@ object Guard {
 
     fun panicking(store: GuardStore) = store.panicUntil > System.currentTimeMillis()
 
+    /** Horário de dormir (com a hora a mais da manhã, se pedida) valendo agora. */
+    fun night(store: GuardStore): Boolean {
+        if (store.nightStart < 0) return false
+        val now = Calendar.getInstance()
+        val end = (store.nightEnd + if (store.morningFree) 60 else 0) % 1440
+        return GuardRules.inPeriods(
+            now.get(Calendar.DAY_OF_WEEK) - 1,
+            now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE),
+            listOf(Period(127, store.nightStart, end)),
+        )
+    }
+
     private fun wantsService(store: GuardStore) =
-        store.active || store.reelsMode != ReelsMode.OFF || store.pauseApps.isNotEmpty() || panicking(store)
+        store.active || store.reelsMode != ReelsMode.OFF || store.pauseApps.isNotEmpty() || panicking(store) ||
+            store.nightStart >= 0 || store.breakMin > 0
+
+    /** Telefone, mensagens, relógio e o que a pessoa liberou para a noite. */
+    private fun nightAllowed(c: Context, store: GuardStore): Set<String> {
+        val clocks = c.packageManager
+            .queryIntentActivities(Intent(AlarmClock.ACTION_SHOW_ALARMS), PackageManager.MATCH_ALL)
+            .map { it.activityInfo.packageName }
+        return store.nightApps + clocks + listOfNotNull(
+            (c.getSystemService(Context.TELECOM_SERVICE) as TelecomManager).defaultDialerPackage,
+            Telephony.Sms.getDefaultSmsPackage(c),
+            Settings.Secure.getString(c.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)?.substringBefore('/'),
+            "com.android.settings", c.packageName,
+        )
+    }
+
+    private fun nightTarget(c: Context, store: GuardStore): Set<String> = c.packageManager
+        .queryIntentActivities(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), PackageManager.MATCH_ALL
+        )
+        .map { it.activityInfo.packageName }
+        .toSet() - nightAllowed(c, store)
+
+    private fun applyGray(c: Context, on: Boolean) {
+        val store = GuardStore(c)
+        if (!canWriteSettings(c) || on == store.grayApplied) return
+        val resolver = c.contentResolver
+        if (on) Settings.Secure.putInt(resolver, "accessibility_display_daltonizer", 0)
+        Settings.Secure.putInt(resolver, "accessibility_display_daltonizer_enabled", if (on) 1 else 0)
+        store.grayApplied = on
+    }
 
     /** Deixa suspensos exatamente os pacotes de [target]. */
     private fun suspendOnly(c: Context, target: Set<String>) {
@@ -170,19 +215,27 @@ object Guard {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
         try {
             val panic = panicking(store)
+            if (!panic) store.panicUntil = 0
+            val night = night(store)
+            applyGray(c, night && store.nightGray)
             if (!store.active) {
-                // Reels e pausa antes de abrir só precisam da vigilância; não exigem administrador.
+                // Reels, pausa e lembretes só precisam da vigilância; não exigem administrador.
                 if (wantsService(store) != serviceEnabled(c) && !store.paused) setService(c, wantsService(store))
                 if (!isOwner(c)) return
                 dpm(c).setShortSupportMessage(admin(c), store.motive.ifBlank { null })
-                if (panic) {
+                // Emergência e horário de dormir fecham apps mesmo sem o Bloqueio Geral.
+                if (panic || night) {
+                    store.hardLocked = true
                     dpm(c).addUserRestriction(admin(c), UserManager.DISALLOW_CONFIG_DATE_TIME)
                     dpm(c).setUninstallBlocked(admin(c), c.packageName, true)
                     @Suppress("DEPRECATION")
                     dpm(c).setAutoTimeRequired(admin(c), true)
-                    suspendOnly(c, browsers(c) + WATCHED_BROWSERS + store.blockedApps - c.packageName)
-                } else if (store.panicUntil > 0) {
-                    store.panicUntil = 0
+                    val target = mutableSetOf<String>()
+                    if (panic) target += browsers(c) + WATCHED_BROWSERS + store.blockedApps - c.packageName
+                    if (night) target += nightTarget(c, store)
+                    suspendOnly(c, target)
+                } else if (store.hardLocked) {
+                    store.hardLocked = false
                     dpm(c).clearUserRestriction(admin(c), UserManager.DISALLOW_CONFIG_DATE_TIME)
                     dpm(c).setUninstallBlocked(admin(c), c.packageName, false)
                     @Suppress("DEPRECATION")
@@ -192,7 +245,6 @@ object Guard {
                 return
             }
             if (!isOwner(c)) return
-            if (!panic) store.panicUntil = 0
             val dpm = dpm(c)
             val admin = admin(c)
             val filtering = filtering(store)
@@ -209,6 +261,7 @@ object Guard {
                 target += browsers(c) - WATCHED_BROWSERS
                 target += store.blockedApps - c.packageName
             }
+            if (night) target += nightTarget(c, store)
             // Sem a vigilância, os navegadores vigiados ficam suspensos.
             if (panic || (filtering && (store.paused || !serviceEnabled(c)))) target += WATCHED_BROWSERS
             suspendOnly(c, target)

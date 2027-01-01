@@ -4,6 +4,7 @@
     <string name="guard_title" translatable="false">Bloqueio</string>
     <string name="guard_main" translatable="false">Bloqueio Geral</string>
     <string name="guard_reels" translatable="false">Reels</string>
+    <string name="guard_routine" translatable="false">Rotina</string>
     <string name="guard_blocked" translatable="false">Site bloqueado</string>
     <string name="guard_service_description" translatable="false">Lê a barra de endereço dos navegadores para bloquear sites adultos, sai de vídeos curtos quando você pedir e pausa nos apps de banco escolhidos. Nada é gravado ou enviado.</string>
 </resources>

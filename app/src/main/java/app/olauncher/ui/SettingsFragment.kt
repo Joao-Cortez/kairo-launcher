@@ -99,6 +99,9 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
             R.id.homeScreenTitle -> showHiddenApps()
             R.id.guardMain -> openGuard(reels = false)
             R.id.guardReels -> openGuard(reels = true)
+            R.id.guardRoutine -> findNavController().navigate(
+                R.id.action_settingsFragment_to_guardFragment, bundleOf(GuardFragment.ARG_ROUTINE to true)
+            )
             R.id.screenTimeOnOff -> viewModel.showDialog.postValue(Constants.Dialog.DIGITAL_WELLBEING)
             R.id.toggleLock -> toggleLockMode()
             // Home button for recents feature disabled
@@ -146,7 +149,7 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
         // Each settings row has a label followed by a clickable value in both orientations.
         for (value in listOf(
             homeAppsNum, dateTime, alignment, screenTimeOnOff, autoShowKeyboard, dailyWallpaper,
-            statusBar, appThemeText, boldFont, textSizeValue, swipeLeftApp, swipeRightApp, toggleLock, guardMain, guardReels
+            statusBar, appThemeText, boldFont, textSizeValue, swipeLeftApp, swipeRightApp, toggleLock, guardMain, guardReels, guardRoutine
         )) {
             val label = (value.parent as? ViewGroup)?.getChildAt(0) as? TextView ?: continue
             if (!label.isClickable) label.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -162,6 +165,7 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
         binding.homeScreenTitle.setOnClickListener(this)
         binding.guardMain.setOnClickListener(this)
         binding.guardReels.setOnClickListener(this)
+        binding.guardRoutine.setOnClickListener(this)
         binding.autoShowKeyboard.setOnClickListener(this)
         binding.toggleLock.setOnClickListener(this)
         // Home button for recents feature disabled

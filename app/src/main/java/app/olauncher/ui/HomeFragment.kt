@@ -26,6 +26,8 @@ import androidx.core.view.setPadding
 import androidx.lifecycle.Observer
 import androidx.lifecycle.ViewModelProvider
 import androidx.navigation.fragment.findNavController
+import androidx.appcompat.app.AlertDialog
+import app.olauncher.guard.GuardStore
 import app.olauncher.MainViewModel
 import app.olauncher.R
 import app.olauncher.data.AppModel
@@ -83,6 +85,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
 
     override fun onResume() {
         super.onResume()
+        showRoutine()
         binding.lock.isVisible = prefs.lockModeOn && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
                 isAccessServiceEnabled(requireContext())
         populateHomeScreen(false)
@@ -294,6 +297,25 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         binding.homeApp6.gravity = horizontalGravity
         binding.homeApp7.gravity = horizontalGravity
         binding.homeApp8.gravity = horizontalGravity
+    }
+
+    /** Frase do dia e tarefas, abaixo da data. Tocar numa tarefa marca como feita. */
+    private fun showRoutine() {
+        val store = GuardStore(requireContext())
+        val tasks = store.tasks
+        val lines = listOfNotNull(store.phraseOfDay(System.currentTimeMillis())) + tasks.map { "○ $it" }
+        binding.guardHome?.text = lines.joinToString("\n")
+        binding.guardHome?.isVisible = lines.isNotEmpty()
+        binding.guardHome?.setOnClickListener {
+            if (tasks.isEmpty()) return@setOnClickListener
+            AlertDialog.Builder(requireContext())
+                .setTitle("Marcar como feita")
+                .setItems(tasks.toTypedArray()) { _, i ->
+                    store.tasks = tasks - tasks[i]
+                    showRoutine()
+                }
+                .show()
+        }
     }
 
     private fun populateDateTime() {

@@ -84,6 +84,50 @@ class GuardStore(context: Context) {
         get() = prefs.getLong("panicUntil", 0)
         set(v) = prefs.edit(commit = true) { putLong("panicUntil", v) }
 
+    /** Horário de dormir em minutos do dia; início -1 = desligado. */
+    var nightStart: Int
+        get() = prefs.getInt("nightStart", -1)
+        set(v) = prefs.edit(commit = true) { putInt("nightStart", v) }
+    var nightEnd: Int
+        get() = prefs.getInt("nightEnd", -1)
+        set(v) = prefs.edit(commit = true) { putInt("nightEnd", v) }
+    var morningFree: Boolean
+        get() = prefs.getBoolean("morningFree", false)
+        set(v) = prefs.edit(commit = true) { putBoolean("morningFree", v) }
+    var nightGray: Boolean
+        get() = prefs.getBoolean("nightGray", true)
+        set(v) = prefs.edit(commit = true) { putBoolean("nightGray", v) }
+    var nightApps: Set<String>
+        get() = prefs.getStringSet("nightApps", emptySet())!!.toSet()
+        set(v) = prefs.edit(commit = true) { putStringSet("nightApps", v) }
+
+    /** A tela cinza foi ligada por este app (para não desligar a que a pessoa ligou). */
+    var grayApplied: Boolean
+        get() = prefs.getBoolean("grayApplied", false)
+        set(v) = prefs.edit(commit = true) { putBoolean("grayApplied", v) }
+
+    /** Travas de emergência ou de dormir aplicadas com o Bloqueio Geral desligado. */
+    var hardLocked: Boolean
+        get() = prefs.getBoolean("hardLocked", false)
+        set(v) = prefs.edit(commit = true) { putBoolean("hardLocked", v) }
+
+    var breakMin: Int
+        get() = prefs.getInt("breakMin", 0)
+        set(v) = prefs.edit { putInt("breakMin", v) }
+    var tasks: List<String>
+        get() = prefs.getString("tasks", "").orEmpty().split('\n').filter { it.isNotBlank() }
+        set(v) = prefs.edit(commit = true) { putString("tasks", v.joinToString("\n")) }
+    var phrases: Set<String>
+        get() = prefs.getStringSet("phrases", emptySet())!!.toSet()
+        set(v) = prefs.edit { putStringSet("phrases", v) }
+    var habits: Set<String>
+        get() = prefs.getStringSet("habits", emptySet())!!.toSet()
+        set(v) = prefs.edit { putStringSet("habits", v) }
+
+    /** Uma frase por dia, em rodízio. */
+    fun phraseOfDay(now: Long): String? =
+        phrases.sorted().let { if (it.isEmpty()) null else it[(ReelsRules.day(now) % it.size).toInt()] }
+
     /** Texto das telas de bloqueio: o motivo e uma das alternativas. */
     fun blockedText(): String = listOfNotNull(
         motive.takeIf { it.isNotBlank() },
