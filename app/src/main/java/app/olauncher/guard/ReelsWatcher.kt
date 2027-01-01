@@ -80,6 +80,8 @@ class ReelsWatcher(private val service: AccessibilityService, private val store:
                 if (Reels.needsHome(pkg)) AccessibilityService.GLOBAL_ACTION_HOME
                 else AccessibilityService.GLOBAL_ACTION_BACK
             )
+            // Voltar pode deixar o vídeo em miniatura.
+            handler.postDelayed({ closeFloating() }, 900)
             // Espera a tela mudar antes de olhar de novo.
             lastRead = SystemClock.elapsedRealtime() + 700
             return
