@@ -104,8 +104,10 @@ class BlockerService : AccessibilityService() {
             if (root.packageName?.toString() != pkg) return
             val extra = store.extraDomains + store.feeds.flatMap { GuardRules.FEEDS[it].orEmpty() }
             if (browser) {
-                val text = addressText(root) ?: return
-                if (GuardRules.isBlocked(text, domains, extra) || GuardRules.hasOwnWord(text, store.ownWords)) block(pkg)
+                val text = addressText(root)
+                if (text == null) {
+                    if (secureDnsScreen(root)) closeSecureDns(pkg)
+                } else if (GuardRules.isBlocked(text, domains, extra) || GuardRules.hasOwnWord(text, store.ownWords)) block(pkg)
             } else if (pageInside(root, extra)) {
                 leave(pkg)
             }
@@ -162,6 +164,30 @@ class BlockerService : AccessibilityService() {
             for (i in 0 until node.childCount) node.getChild(i)?.let(queue::add)
         }
         return false
+    }
+
+    /** A tela de DNS seguro do Firefox, onde dá para escapar do filtro. Não olha o conteúdo de páginas. */
+    private fun secureDnsScreen(root: AccessibilityNodeInfo): Boolean {
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var visited = 0
+        while (queue.isNotEmpty() && visited++ < 150) {
+            val node = queue.removeFirst()
+            if (node.className == "android.webkit.WebView") continue
+            if (listOf(node.text, node.contentDescription).any { it != null && GuardRules.isSecureDnsText(it.toString()) }) {
+                return true
+            }
+            for (i in 0 until node.childCount) node.getChild(i)?.let(queue::add)
+        }
+        return false
+    }
+
+    private fun closeSecureDns(pkg: String) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastBlock < 1500) return
+        lastBlock = now
+        performGlobalAction(GLOBAL_ACTION_BACK)
+        showBlocked(pkg, "DNS seguro bloqueado")
     }
 
     private fun showBlocked(pkg: String, title: String) {

@@ -99,4 +99,10 @@ class ScheduleAndReelsTest {
         org.junit.Assert.assertEquals(10L, ReelsRules.windowStart(50, 10, 100))
         org.junit.Assert.assertEquals(200L, ReelsRules.windowStart(200, 10, 100))
     }
+
+    @Test
+    fun secureDnsScreenText() {
+        assertTrue(GuardRules.isSecureDnsText("O DNS (Domain Name System) sobre HTTPS envia suas requisições"))
+        assertFalse(GuardRules.isSecureDnsText("DNS sobre HTTPS"))
+    }
 }

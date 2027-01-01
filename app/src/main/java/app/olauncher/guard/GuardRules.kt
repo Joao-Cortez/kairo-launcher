@@ -77,6 +77,13 @@ object GuardRules {
         return query != null && hasSearchWord(query.replace('+', ' ').replace("%20", " "))
     }
 
+    /**
+     * Texto que só existe na tela "DNS sobre HTTPS" do Firefox (a explicação dela), em vários idiomas.
+     * Lá um servidor digitado por IP passa por cima do DNS privado do Android.
+     */
+    fun isSecureDnsText(text: String): Boolean =
+        text.contains("Domain Name System", ignoreCase = true) && text.contains("HTTPS", ignoreCase = true)
+
     fun newCode(random: SecureRandom = SecureRandom()): String =
         (1..16).map { ALPHABET[random.nextInt(ALPHABET.length)] }
             .joinToString("").chunked(4).joinToString("-")
