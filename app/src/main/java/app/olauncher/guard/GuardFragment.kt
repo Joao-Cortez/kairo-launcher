@@ -18,6 +18,7 @@ import android.widget.TextView
 import androidx.annotation.RequiresApi
 import androidx.appcompat.app.AlertDialog
 import androidx.fragment.app.Fragment
+import app.olauncher.MainActivity
 import app.olauncher.R
 import kotlin.concurrent.thread
 
@@ -206,6 +207,9 @@ class GuardFragment : Fragment() {
             editList("+ Adicionar frase", "Aparece na tela inicial", store.phrases, false) { store.phrases = it }
         }
         row("Apps de hábito: ${store.habits.size}") { chooseApps(store.habits) { store.habits = it } }
+        row("Resumo da semana, sequência e metas") { message(Progress.summary(requireContext(), store)) }
+        row("Exportar ajustes") { (activity as? MainActivity)?.exportSettings() }
+        row("Restaurar ajustes") { (activity as? MainActivity)?.importSettings() }
         row("Apps bloqueados e fechados à noite já ficam sem notificações.")
     }
 

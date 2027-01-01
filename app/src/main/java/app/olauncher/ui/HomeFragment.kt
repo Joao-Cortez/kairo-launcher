@@ -28,6 +28,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.navigation.fragment.findNavController
 import androidx.appcompat.app.AlertDialog
 import app.olauncher.guard.GuardStore
+import app.olauncher.guard.Progress
 import app.olauncher.MainViewModel
 import app.olauncher.R
 import app.olauncher.data.AppModel
@@ -303,7 +304,11 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
     private fun showRoutine() {
         val store = GuardStore(requireContext())
         val tasks = store.tasks
-        val lines = listOfNotNull(store.phraseOfDay(System.currentTimeMillis())) + tasks.map { "○ $it" }
+        val now = System.currentTimeMillis()
+        val streak = if (store.active) Progress.days(store.cleanSince, now).let {
+            "$it dia(s) sem recaída · meta ${Progress.nextGoal(it)}"
+        } else null
+        val lines = listOfNotNull(streak, store.phraseOfDay(now)) + tasks.map { "○ $it" }
         binding.guardHome?.text = lines.joinToString("\n")
         binding.guardHome?.isVisible = lines.isNotEmpty()
         binding.guardHome?.setOnClickListener {

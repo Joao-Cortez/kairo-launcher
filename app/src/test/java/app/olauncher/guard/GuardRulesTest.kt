@@ -41,6 +41,15 @@ class GuardRulesTest {
         assertFalse(GuardRules.hasOwnWord("qualquer", emptySet()))
     }
 
+    @Test fun progress() {
+        val day = 86_400_000L
+        assertEquals(0, Progress.days(0, 5 * day))
+        assertEquals(3, Progress.days(2 * day, 5 * day))
+        assertEquals(7, Progress.nextGoal(3))
+        assertEquals(730, Progress.nextGoal(400))
+        assertEquals(listOf(23, 1), Progress.riskHours(List(24) { if (it == 23) 5 else if (it == 1) 2 else 0 }))
+    }
+
     @Test fun recoveryCode() {
         val code = GuardRules.newCode()
         assertEquals(16, GuardRules.normalizeCode(code).length)

@@ -1,5 +1,9 @@
 package app.olauncher
 
+import app.olauncher.guard.GuardStore
+import app.olauncher.guard.Backup
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.WallpaperManager
@@ -200,6 +204,46 @@ class MainActivity : AppCompatActivity() {
             }
         }
         launcherApps.registerCallback(launcherAppsCallback!!)
+    }
+
+    private val saveSettings =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+            if (uri == null) return@registerForActivityResult
+            val ok = runCatching {
+                contentResolver.openOutputStream(uri, "wt")!!.use {
+                    it.write(Backup.export(GuardStore(this)).toByteArray())
+                }
+            }.isSuccess
+            toast(if (ok) "Ajustes exportados" else "Não consegui salvar o arquivo")
+        }
+
+    private val loadSettings = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        val store = GuardStore(this)
+        val ok = runCatching {
+            val text = contentResolver.openInputStream(uri)!!.use { it.readNBytesCompat(200_000) }
+            Backup.restore(store, text, free = !store.active)
+        }.getOrDefault(false)
+        if (ok) Guard.enforce(this)
+        toast(if (ok) "Ajustes restaurados" else "Esse arquivo não é um ajuste do Kairo")
+    }
+
+    fun exportSettings() = saveSettings.launch("kairo-ajustes.json")
+
+    fun importSettings() = loadSettings.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+
+    private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+
+    /** Lê no máximo [limit] bytes, para um arquivo enorme não estourar a memória. */
+    private fun java.io.InputStream.readNBytesCompat(limit: Int): String {
+        val buffer = ByteArray(limit)
+        var size = 0
+        while (size < limit) {
+            val n = read(buffer, size, limit - size)
+            if (n < 0) break
+            size += n
+        }
+        return String(buffer, 0, size)
     }
 
     override fun onStop() {

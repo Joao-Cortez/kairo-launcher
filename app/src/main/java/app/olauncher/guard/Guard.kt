@@ -204,6 +204,7 @@ object Guard {
         store.setCode(code)
         store.removalRequestedAt = 0
         store.paused = false
+        store.cleanSince = System.currentTimeMillis()
         store.active = true
         enforce(c)
         return true
@@ -287,6 +288,7 @@ object Guard {
     fun deactivate(c: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
         val store = GuardStore(c)
+        if (store.active) store.relapse()
         store.active = false
         store.paused = false
         store.removalRequestedAt = 0

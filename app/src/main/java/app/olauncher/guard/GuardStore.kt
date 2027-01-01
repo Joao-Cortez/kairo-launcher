@@ -2,6 +2,7 @@ package app.olauncher.guard
 
 import android.content.Context
 import androidx.core.content.edit
+import java.util.Calendar
 
 class GuardStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("app.olauncher.guard", Context.MODE_PRIVATE)
@@ -58,7 +59,7 @@ class GuardStore(context: Context) {
         val day = ReelsRules.day(now)
         prefs.edit {
             putInt("count_${kind}_$day", count(kind, day) + 1)
-            prefs.all.keys.filter { it.startsWith("count_") && it.substringAfterLast('_').toLong() <= day - 7 }
+            prefs.all.keys.filter { it.startsWith("count_") && it.substringAfterLast('_').toLong() <= day - 14 }
                 .forEach { remove(it) }
         }
     }
@@ -128,6 +129,25 @@ class GuardStore(context: Context) {
     fun phraseOfDay(now: Long): String? =
         phrases.sorted().let { if (it.isEmpty()) null else it[(ReelsRules.day(now) % it.size).toInt()] }
 
+    /** Desde quando não há recaída, e a maior sequência já feita. */
+    var cleanSince: Long
+        get() = prefs.getLong("cleanSince", 0).takeIf { it > 0 }
+            ?: System.currentTimeMillis().also { cleanSince = it }
+        set(v) = prefs.edit { putLong("cleanSince", v) }
+    var bestStreak: Int
+        get() = prefs.getInt("bestStreak", 0)
+        set(v) = prefs.edit { putInt("bestStreak", v) }
+
+    fun hourCount(hour: Int): Int = prefs.getInt("hour_$hour", 0)
+
+    /** Uma tentativa bloqueada ou um desligamento: a sequência recomeça e a hora é anotada. */
+    fun relapse(now: Long = System.currentTimeMillis()) {
+        bestStreak = maxOf(bestStreak, Progress.days(cleanSince, now))
+        cleanSince = now
+        val hour = Calendar.getInstance().apply { timeInMillis = now }.get(Calendar.HOUR_OF_DAY)
+        prefs.edit { putInt("hour_$hour", hourCount(hour) + 1) }
+    }
+
     /** Texto das telas de bloqueio: o motivo e uma das alternativas. */
     fun blockedText(): String = listOfNotNull(
         motive.takeIf { it.isNotBlank() },
@@ -182,7 +202,7 @@ class GuardStore(context: Context) {
             putInt("windowUsed", inWindow + seconds)
             putInt("usage_$day", usedOn(day) + seconds)
             // Guarda só os últimos 7 dias.
-            prefs.all.keys.filter { it.startsWith("usage_") && it.substringAfter('_').toLong() <= day - 7 }
+            prefs.all.keys.filter { it.startsWith("usage_") && it.substringAfter('_').toLong() <= day - 14 }
                 .forEach { remove(it) }
         }
     }

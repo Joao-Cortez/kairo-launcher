@@ -190,6 +190,7 @@ class BlockerService : AccessibilityService() {
         if (now - lastBlock < 1500) return
         lastBlock = now
         store.addCount("sites", System.currentTimeMillis())
+        store.relapse()
         performGlobalAction(GLOBAL_ACTION_BACK)
         showBlocked(pkg, getString(R.string.guard_blocked))
     }
@@ -230,7 +231,10 @@ class BlockerService : AccessibilityService() {
         val since = now - lastBlock
         if (since < 1500) return
         lastBlock = now
-        if (since >= 6000) store.addCount("sites", System.currentTimeMillis())
+        if (since >= 6000) {
+            store.addCount("sites", System.currentTimeMillis())
+            store.relapse()
+        }
         // Se a página segura não resolveu da primeira vez, volta para a tela inicial.
         if (since < 6000) {
             performGlobalAction(GLOBAL_ACTION_HOME)
