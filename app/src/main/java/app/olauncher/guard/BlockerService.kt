@@ -108,6 +108,7 @@ class BlockerService : AccessibilityService() {
         val since = now - lastBlock
         if (since < 1500) return
         lastBlock = now
+        if (since >= 6000) store.addCount("sites", System.currentTimeMillis())
         Toast.makeText(this, R.string.guard_blocked, Toast.LENGTH_SHORT).show()
         // Se a página segura não resolveu da primeira vez, volta para a tela inicial.
         if (since < 6000) {

@@ -21,6 +21,7 @@ class ReelsWatcher(private val service: AccessibilityService, private val store:
     private var pkg = ""
     private var activity = ""
     private var watching = false
+    private var gone = 0
     private var seconds = 0
     private var lastRead = 0L
     private var label: TextView? = null
@@ -40,6 +41,7 @@ class ReelsWatcher(private val service: AccessibilityService, private val store:
         if (visible()) {
             watching = true
             seconds = 0
+            gone = 0
             step()
         }
     }
@@ -57,7 +59,14 @@ class ReelsWatcher(private val service: AccessibilityService, private val store:
     private fun step() {
         handler.removeCallbacks(tick)
         val awake = (service.getSystemService(AccessibilityService.POWER_SERVICE) as PowerManager).isInteractive
-        if (store.reelsMode == ReelsMode.OFF || !awake || !visible()) return stop()
+        if (store.reelsMode == ReelsMode.OFF || !awake) return stop()
+        if (!visible()) {
+            // Saiu do vídeo: a janela flutuante demora um pouco para aparecer.
+            if (closeFloating() || ++gone > 3) return stop()
+            handler.postDelayed(tick, 500)
+            return
+        }
+        gone = 0
         val now = System.currentTimeMillis()
         val block = now >= store.reelsPauseUntil && ReelsRules.shouldBlock(
             store.reelsMode, store.usedOn(ReelsRules.day(now)), store.reelsLimitMin,
@@ -65,6 +74,7 @@ class ReelsWatcher(private val service: AccessibilityService, private val store:
         )
         if (block) {
             stop()
+            store.addCount("videos", now)
             Toast.makeText(service, "Vídeos curtos bloqueados", Toast.LENGTH_SHORT).show()
             service.performGlobalAction(
                 if (Reels.needsHome(pkg)) AccessibilityService.GLOBAL_ACTION_HOME
@@ -78,6 +88,20 @@ class ReelsWatcher(private val service: AccessibilityService, private val store:
         seconds++
         showTimer()
         handler.postDelayed(tick, 1000)
+    }
+
+    /** O vídeo curto continuou em miniatura: fecha, para não assistir fora da contagem. */
+    private fun closeFloating(): Boolean {
+        if (System.currentTimeMillis() < store.reelsPauseUntil) return false
+        val floating = try {
+            service.windows.any { it.isInPictureInPictureMode && it.root?.packageName?.toString() == pkg }
+        } catch (e: Exception) {
+            Log.w("Guard", "janela", e)
+            false
+        }
+        if (!floating || !Guard.closeApp(service, pkg)) return false
+        Toast.makeText(service, "Janela flutuante fechada", Toast.LENGTH_SHORT).show()
+        return true
     }
 
     private fun showTimer() {

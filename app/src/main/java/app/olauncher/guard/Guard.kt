@@ -72,12 +72,16 @@ object Guard {
             .toSet()
     }
 
-    private fun minuteOfDay(): Int = Calendar.getInstance()
-        .let { it.get(Calendar.HOUR_OF_DAY) * 60 + it.get(Calendar.MINUTE) }
-
     /** O bloqueio de sites está valendo agora (ligado e dentro do horário). */
-    fun filtering(store: GuardStore): Boolean =
-        store.active && GuardRules.inWindow(minuteOfDay(), store.scheduleStart, store.scheduleEnd)
+    fun filtering(store: GuardStore): Boolean {
+        if (!store.active) return false
+        val now = Calendar.getInstance()
+        return GuardRules.inPeriods(
+            now.get(Calendar.DAY_OF_WEEK) - 1,
+            now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE),
+            store.periods,
+        )
+    }
 
     private fun wantsService(store: GuardStore) = store.active || store.reelsMode != ReelsMode.OFF
 
@@ -162,15 +166,20 @@ object Guard {
             @Suppress("DEPRECATION")
             dpm.setAutoTimeRequired(admin, true)
             applyDns(c, filtering)
-            if (filtering) suspend(c, browsers(c) - WATCHED_BROWSERS, true)
-            else suspend(c, store.suspended, false)
+            val apps = store.blockedApps - c.packageName
+            if (filtering) {
+                val others = browsers(c) - WATCHED_BROWSERS
+                // Solta o que saiu das listas desde a última vez.
+                suspend(c, store.suspended - others - apps - WATCHED_BROWSERS, false)
+                suspend(c, others + apps, true)
+            } else suspend(c, store.suspended, false)
             if (store.paused) {
                 setService(c, false)
                 if (filtering) suspend(c, WATCHED_BROWSERS, true)
             } else {
                 if (!serviceEnabled(c)) setService(c, true)
                 // Sem a vigilância, os navegadores vigiados ficam suspensos.
-                if (filtering) suspend(c, WATCHED_BROWSERS, !serviceEnabled(c))
+                if (filtering) suspend(c, WATCHED_BROWSERS - apps, !serviceEnabled(c))
             }
         } catch (e: Exception) {
             Log.e(TAG, "enforce", e)
@@ -207,6 +216,21 @@ object Guard {
         dpm.setGlobalPrivateDnsModeOpportunistic(admin)
         suspend(c, store.suspended, false)
         setService(c, store.reelsMode != ReelsMode.OFF)
+    }
+
+    /** Fecha a janela flutuante de um app: suspender e soltar em seguida encerra a janela. */
+    fun closeApp(c: Context, pkg: String): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !isOwner(c)) return false
+        if (pkg in GuardStore(c).suspended) return true
+        return try {
+            val dpm = dpm(c)
+            dpm.setPackagesSuspended(admin(c), arrayOf(pkg), true)
+            dpm.setPackagesSuspended(admin(c), arrayOf(pkg), false)
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "janela", e)
+            false
+        }
     }
 
     fun removeOwner(c: Context) {

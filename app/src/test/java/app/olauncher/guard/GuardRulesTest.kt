@@ -47,15 +47,28 @@ class GuardRulesTest {
 
 class ScheduleAndReelsTest {
     @org.junit.Test
-    fun janela() {
-        org.junit.Assert.assertTrue(GuardRules.inWindow(0, -1, -1))
-        org.junit.Assert.assertTrue(GuardRules.inWindow(600, 540, 1080))
-        org.junit.Assert.assertFalse(GuardRules.inWindow(1080, 540, 1080))
-        // Vira a noite: 22:00 às 07:00.
-        org.junit.Assert.assertTrue(GuardRules.inWindow(23 * 60, 1320, 420))
-        org.junit.Assert.assertTrue(GuardRules.inWindow(0, 1320, 420))
-        org.junit.Assert.assertFalse(GuardRules.inWindow(420, 1320, 420))
-        org.junit.Assert.assertFalse(GuardRules.inWindow(12 * 60, 1320, 420))
+    fun periodos() {
+        fun on(day: Int, minute: Int, vararg p: Period) = GuardRules.inPeriods(day, minute, p.toList())
+        org.junit.Assert.assertTrue(on(0, 0))
+        val work = Period(62, 540, 1080)
+        org.junit.Assert.assertTrue(on(1, 600, work))
+        org.junit.Assert.assertFalse(on(1, 1080, work))
+        org.junit.Assert.assertFalse(on(0, 600, work))
+        // Vira a noite: começa sexta (5) às 22:00 e vale até sábado 07:00.
+        val night = Period(1 shl 5, 1320, 420)
+        org.junit.Assert.assertTrue(on(5, 23 * 60, night))
+        org.junit.Assert.assertTrue(on(6, 60, night))
+        org.junit.Assert.assertFalse(on(5, 60, night))
+        org.junit.Assert.assertFalse(on(6, 23 * 60, night))
+        // Domingo de madrugada pertence ao sábado (6).
+        org.junit.Assert.assertTrue(on(0, 60, Period(1 shl 6, 1320, 420)))
+        // Dois períodos no mesmo dia; início igual ao fim vale o dia inteiro.
+        org.junit.Assert.assertTrue(on(1, 1300, work, Period(127, 1260, 1380)))
+        org.junit.Assert.assertTrue(on(0, 5, Period(1, 0, 0)))
+        val list = listOf(work, night)
+        org.junit.Assert.assertEquals(list, GuardRules.decodePeriods(GuardRules.encodePeriods(list)))
+        org.junit.Assert.assertTrue(GuardRules.decodePeriods("").isEmpty())
+        org.junit.Assert.assertEquals("seg a sex", GuardRules.daysText(62))
     }
 
     @org.junit.Test

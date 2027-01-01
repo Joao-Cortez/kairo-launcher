@@ -4,6 +4,9 @@ import java.security.SecureRandom
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 
+/** Um período do horário. [days]: bit 0 = domingo. Minutos desde a meia-noite. */
+data class Period(val days: Int, val start: Int, val end: Int)
+
 /** Decisões do bloqueio sem dependência do Android, para poder testar no computador. */
 object GuardRules {
     const val REMOVAL_DELAY_MS = 48L * 60 * 60 * 1000
@@ -67,11 +70,37 @@ object GuardRules {
     fun remainingMs(requestedAt: Long, now: Long): Long =
         if (requestedAt <= 0) -1 else (requestedAt + REMOVAL_DELAY_MS - now).coerceIn(0, REMOVAL_DELAY_MS)
 
-    /** Minutos desde a meia-noite. [start] negativo ou igual a [end] vale o dia todo; aceita virar a noite. */
-    fun inWindow(now: Int, start: Int, end: Int): Boolean = when {
-        start < 0 || start == end -> true
-        start < end -> now in start until end
-        else -> now >= start || now < end
+    /**
+     * Sem período nenhum vale sempre. Um período que vira a noite pertence ao dia em que começa;
+     * [start] igual a [end] vale o dia inteiro. [day]: 0 = domingo.
+     */
+    fun inPeriods(day: Int, now: Int, periods: List<Period>): Boolean {
+        if (periods.isEmpty()) return true
+        fun Period.on(d: Int) = days and (1 shl d) != 0
+        return periods.any { p ->
+            when {
+                p.start == p.end -> p.on(day)
+                p.start < p.end -> p.on(day) && now >= p.start && now < p.end
+                else -> (p.on(day) && now >= p.start) || (p.on((day + 6) % 7) && now < p.end)
+            }
+        }
+    }
+
+    fun encodePeriods(periods: List<Period>): String =
+        periods.joinToString(";") { "${it.days},${it.start},${it.end}" }
+
+    fun decodePeriods(text: String): List<Period> = text.split(';').mapNotNull { item ->
+        val n = item.split(',').mapNotNull { it.toIntOrNull() }
+        if (n.size == 3) Period(n[0], n[1], n[2]) else null
+    }
+
+    private val dayNames = listOf("dom", "seg", "ter", "qua", "qui", "sex", "sáb")
+
+    fun daysText(days: Int): String = when (days) {
+        127 -> "todos os dias"
+        62 -> "seg a sex"
+        65 -> "fim de semana"
+        else -> (0..6).filter { days and (1 shl it) != 0 }.joinToString(", ") { dayNames[it] }
     }
 
     fun clock(minutes: Int): String = "%02d:%02d".format(minutes / 60, minutes % 60)

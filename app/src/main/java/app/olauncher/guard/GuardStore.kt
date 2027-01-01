@@ -31,13 +31,37 @@ class GuardStore(context: Context) {
         get() = prefs.getStringSet("suspended", emptySet())!!.toSet()
         set(v) = prefs.edit(commit = true) { putStringSet("suspended", v) }
 
-    /** Horário do bloqueio em minutos do dia; início -1 = sempre. */
-    var scheduleStart: Int
-        get() = prefs.getInt("start", -1)
-        set(v) = prefs.edit(commit = true) { putInt("start", v) }
-    var scheduleEnd: Int
-        get() = prefs.getInt("end", -1)
-        set(v) = prefs.edit(commit = true) { putInt("end", v) }
+    /** Períodos do bloqueio; lista vazia = sempre. Lê também o horário único da versão anterior. */
+    var periods: List<Period>
+        get() = prefs.getString("periods", null)?.let(GuardRules::decodePeriods)
+            ?: prefs.getInt("start", -1).let { start ->
+                if (start < 0) emptyList() else listOf(Period(127, start, prefs.getInt("end", -1)))
+            }
+        set(v) = prefs.edit(commit = true) { putString("periods", GuardRules.encodePeriods(v)) }
+
+    var blockedApps: Set<String>
+        get() = prefs.getStringSet("apps", emptySet())!!.toSet()
+        set(v) = prefs.edit(commit = true) { putStringSet("apps", v) }
+
+    /** Afrouxar os Reels pede o código mesmo com o Bloqueio Geral desligado. */
+    var reelsLocked: Boolean
+        get() = prefs.getBoolean("reelsLocked", false)
+        set(v) = prefs.edit(commit = true) { putBoolean("reelsLocked", v) }
+    var reelsRemovalAt: Long
+        get() = prefs.getLong("reelsRemovalAt", 0)
+        set(v) = prefs.edit(commit = true) { putLong("reelsRemovalAt", v) }
+
+    /** Contador de um dia ("sites" ou "videos" bloqueados). */
+    fun count(kind: String, day: Long): Int = prefs.getInt("count_${kind}_$day", 0)
+
+    fun addCount(kind: String, now: Long) {
+        val day = ReelsRules.day(now)
+        prefs.edit {
+            putInt("count_${kind}_$day", count(kind, day) + 1)
+            prefs.all.keys.filter { it.startsWith("count_") && it.substringAfterLast('_').toLong() <= day - 7 }
+                .forEach { remove(it) }
+        }
+    }
 
     var reelsMode: ReelsMode
         get() = ReelsMode.entries.getOrElse(prefs.getInt("reelsMode", 0)) { ReelsMode.OFF }

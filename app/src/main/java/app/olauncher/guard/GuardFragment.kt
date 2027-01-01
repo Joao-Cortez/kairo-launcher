@@ -99,9 +99,11 @@ class GuardFragment : Fragment() {
     private fun renderInactive() {
         row("Desligado")
         row(scheduleText()) { chooseSchedule() }
+        row("Apps bloqueados: ${store.blockedApps.size}") { chooseBlockedApps(locked = false) }
         row("Filtro: ${store.dnsHost}") { chooseDns() }
         row("Apps de banco: ${store.trusted.size}") { chooseTrusted(needsCode = false) }
         row("Sites bloqueados por você: ${store.extraDomains.size}") { editDomains(locked = false) }
+        row("Estatísticas") { showStats() }
         row("Travar depuração USB: ${if (store.lockDebugging) "sim" else "não"}") {
             store.lockDebugging = !store.lockDebugging
             render()
@@ -124,9 +126,11 @@ class GuardFragment : Fragment() {
             Guard.onLauncherResume(c)
             render()
         }
+        row("Apps bloqueados: ${store.blockedApps.size}") { chooseBlockedApps(locked = true) }
         row("Filtro: ${store.dnsHost}") { askCode { chooseDns() } }
         row("Apps de banco: ${store.trusted.size}") { chooseTrusted(needsCode = true) }
         row("Sites bloqueados por você: ${store.extraDomains.size}") { editDomains(locked = true) }
+        row("Estatísticas") { showStats() }
         row("Desligar com o código") {
             askCode {
                 Guard.deactivate(requireContext())
@@ -193,6 +197,15 @@ class GuardFragment : Fragment() {
 
     @RequiresApi(Build.VERSION_CODES.Q)
     private fun startActivation() {
+        newCodeOnPaper { code ->
+            inBackground("Não foi possível ligar. Confira a internet e tente de novo.") { c ->
+                Guard.activate(c, code)
+            }
+        }
+    }
+
+    /** Mostra um código novo e só segue depois que ele for digitado de volta. */
+    private fun newCodeOnPaper(onConfirmed: (String) -> Unit) {
         val code = GuardRules.newCode()
         secure(
             AlertDialog.Builder(requireContext())
@@ -202,9 +215,7 @@ class GuardFragment : Fragment() {
                     input("Digite o código que você anotou") { typed ->
                         if (GuardRules.normalizeCode(typed) != GuardRules.normalizeCode(code)) {
                             message("O código não confere. Nada foi ligado.")
-                        } else inBackground("Não foi possível ligar. Confira a internet e tente de novo.") { c ->
-                            Guard.activate(c, code)
-                        }
+                        } else onConfirmed(code)
                     }
                 }
                 .setNegativeButton(android.R.string.cancel, null)
@@ -215,16 +226,9 @@ class GuardFragment : Fragment() {
     @RequiresApi(Build.VERSION_CODES.Q)
     private fun chooseTrusted(needsCode: Boolean) {
         val c = requireContext()
-        val pm = c.packageManager
         val browsers = Guard.browsers(c)
-        val apps = pm.queryIntentActivities(
-            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), PackageManager.MATCH_ALL
-        )
-            .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
-            // Navegadores nunca podem pausar a vigilância.
-            .filter { it.first != c.packageName && it.first !in browsers && it.first !in Guard.WATCHED_BROWSERS }
-            .distinctBy { it.first }
-            .sortedBy { it.second.lowercase() }
+        // Navegadores nunca podem pausar a vigilância.
+        val apps = launchableApps().filter { it.first !in browsers && it.first !in Guard.WATCHED_BROWSERS }
         val before = store.trusted
         val checked = BooleanArray(apps.size) { apps[it].first in before }
         AlertDialog.Builder(c)
@@ -239,6 +243,50 @@ class GuardFragment : Fragment() {
             }
             .setNegativeButton(android.R.string.cancel, null)
             .let { dialogs.add(it.show()) }
+    }
+
+    /** Apps suspensos durante o bloqueio. Com ele ligado ([locked]) só dá para acrescentar. */
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun chooseBlockedApps(locked: Boolean) {
+        val c = requireContext()
+        val apps = launchableApps().filter { it.first != "com.android.settings" }
+        val before = store.blockedApps
+        val checked = BooleanArray(apps.size) { apps[it].first in before }
+        AlertDialog.Builder(c)
+            .setMultiChoiceItems(apps.map { it.second }.toTypedArray(), checked) { _, i, on -> checked[i] = on }
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                val chosen = apps.indices.filter { checked[it] }.map { apps[it].first }.toSet()
+                val refused = locked && !chosen.containsAll(before)
+                store.blockedApps = if (locked) before + chosen else chosen
+                Guard.enforce(requireContext())
+                render()
+                if (refused) message("Para tirar um app, desligue o bloqueio primeiro.")
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .let { dialogs.add(it.show()) }
+    }
+
+    /** Pares (pacote, nome) dos apps que aparecem na lista, sem este. */
+    private fun launchableApps(): List<Pair<String, String>> {
+        val c = requireContext()
+        val pm = c.packageManager
+        return pm.queryIntentActivities(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), PackageManager.MATCH_ALL
+        )
+            .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
+            .filter { it.first != c.packageName }
+            .distinctBy { it.first }
+            .sortedBy { it.second.lowercase() }
+    }
+
+    private fun showStats() {
+        val day = ReelsRules.day(System.currentTimeMillis())
+        fun week(value: (Long) -> Int) = (0L..6L).sumOf { value(day - it) }
+        message(
+            "Sites bloqueados\nHoje: ${store.count("sites", day)} · 7 dias: ${week { store.count("sites", it) }}\n\n" +
+                "Vídeos curtos interrompidos\nHoje: ${store.count("videos", day)} · 7 dias: ${week { store.count("videos", it) }}\n\n" +
+                "Tempo em vídeos curtos\nHoje: ${store.usedOn(day) / 60} min · 7 dias: ${week { store.usedOn(it) } / 60} min"
+        )
     }
 
     /** Com o bloqueio ligado ([locked]) só dá para acrescentar site, nunca tirar. */
@@ -262,18 +310,49 @@ class GuardFragment : Fragment() {
             .let { dialogs.add(it.show()) }
     }
 
-    private fun scheduleText(): String =
-        if (store.scheduleStart < 0) "Horário: sempre"
-        else "Horário: ${GuardRules.clock(store.scheduleStart)} às ${GuardRules.clock(store.scheduleEnd)}"
+    private fun periodText(p: Period) =
+        "${GuardRules.daysText(p.days)}, " +
+            if (p.start == p.end) "o dia todo" else "${GuardRules.clock(p.start)} às ${GuardRules.clock(p.end)}"
+
+    private fun scheduleText(): String {
+        val periods = store.periods
+        return when (periods.size) {
+            0 -> "Horário: sempre"
+            1 -> "Horário: ${periodText(periods[0])}"
+            else -> "Horário: ${periods.size} períodos"
+        }
+    }
 
     private fun chooseSchedule() {
+        val periods = store.periods
+        val items = listOf("+ Adicionar período", "Sempre (apagar os períodos)") +
+            periods.map { "Tirar: ${periodText(it)}" }
         AlertDialog.Builder(requireContext())
-            .setItems(arrayOf("Sempre", "Escolher início e fim")) { _, i ->
-                if (i == 0) setSchedule(-1, -1)
-                else pickTime("Definir início", 22 * 60) { start ->
-                    pickTime("Definir fim", 7 * 60) { end -> setSchedule(start, end) }
+            .setItems(items.toTypedArray()) { _, i ->
+                when (i) {
+                    0 -> pickDays { days ->
+                        pickTime("Definir início", 22 * 60) { start ->
+                            pickTime("Definir fim", 7 * 60) { end -> setSchedule(store.periods + Period(days, start, end)) }
+                        }
+                    }
+
+                    1 -> setSchedule(emptyList())
+                    else -> setSchedule(periods - periods[i - 2])
                 }
             }
+            .let { dialogs.add(it.show()) }
+    }
+
+    private fun pickDays(onPick: (Int) -> Unit) {
+        val names = arrayOf("Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado")
+        val checked = BooleanArray(7) { true }
+        AlertDialog.Builder(requireContext())
+            .setMultiChoiceItems(names, checked) { _, i, on -> checked[i] = on }
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                val days = (0..6).filter { checked[it] }.sumOf { 1 shl it }
+                if (days == 0) message("Escolha pelo menos um dia.") else onPick(days)
+            }
+            .setNegativeButton(android.R.string.cancel, null)
             .let { dialogs.add(it.show()) }
     }
 
@@ -286,21 +365,20 @@ class GuardFragment : Fragment() {
         }
     }
 
-    private fun setSchedule(start: Int, end: Int) {
-        store.scheduleStart = start
-        store.scheduleEnd = end
+    private fun setSchedule(periods: List<Period>) {
+        store.periods = periods
         Guard.enforce(requireContext())
         render()
     }
 
-    /** Com o bloqueio ligado, mudar os vídeos curtos pede o código. */
+    /** Com o bloqueio ligado ou os Reels protegidos, afrouxar pede o código. */
     private fun guarded(change: () -> Unit) {
         val apply = {
             change()
             Guard.enforce(requireContext())
             render()
         }
-        if (store.active) askCode(apply) else apply()
+        if (store.active || store.reelsLocked) askCode(apply) else apply()
     }
 
     private fun renderReels() {
@@ -348,8 +426,51 @@ class GuardFragment : Fragment() {
                 guarded { store.reelsPauseUntil = System.currentTimeMillis() + 5 * 60_000 }
             }
         }
-        val day = ReelsRules.day(System.currentTimeMillis())
-        row("Hoje: ${store.usedOn(day) / 60} min · 7 dias: ${(0L..6L).sumOf { store.usedOn(day - it) } / 60} min")
+        renderReelsLock()
+        row("Estatísticas") { showStats() }
+    }
+
+    private fun renderReelsLock() {
+        if (!store.reelsLocked) {
+            row("Proteger com código: não") { lockReels() }
+            return
+        }
+        row("Proteger com código: sim") { askCode { unlockReels() } }
+        val remaining = GuardRules.remainingMs(store.reelsRemovalAt, System.currentTimeMillis())
+        when {
+            remaining < 0 -> row("Perdi o código (esperar 48 horas)") {
+                confirm("Pedir para tirar a proteção dos Reels daqui a 48 horas?") {
+                    store.reelsRemovalAt = System.currentTimeMillis()
+                    render()
+                }
+            }
+
+            remaining > 0 -> row("Liberação em ${remaining / 3_600_000} h ${remaining / 60_000 % 60} min. Toque para cancelar.") {
+                store.reelsRemovalAt = 0
+                render()
+            }
+
+            else -> row("A espera terminou. Tirar a proteção.") { unlockReels() }
+        }
+    }
+
+    private fun unlockReels() {
+        store.reelsLocked = false
+        store.reelsRemovalAt = 0
+        render()
+    }
+
+    private fun lockReels() {
+        val protect = {
+            store.reelsRemovalAt = 0
+            store.reelsLocked = true
+            render()
+        }
+        // Com o Bloqueio Geral ligado já existe um código no papel.
+        if (store.active) protect() else newCodeOnPaper { code ->
+            store.setCode(code)
+            protect()
+        }
     }
 
     private fun minutes(options: List<Int>, onPick: (Int) -> Unit) {
